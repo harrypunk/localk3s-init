@@ -16,14 +16,6 @@
       vars:
         verify_airgap_images: true
 
-- name: Check LAN DNS on every cluster node
-  hosts: k3s_cluster
-  gather_facts: false
-  any_errors_fatal: true
-  tasks:
-    - name: Verify K3s API and registry name resolution
-      ansible.builtin.include_tasks: tasks/check_dns.yml
-
 - name: Stage K3s artifacts on every cluster node
   hosts: k3s_cluster
   become: true
@@ -77,7 +69,7 @@
           {{ k3s_admin_kubeconfig.content | b64decode |
              replace('https://127.0.0.1:6443', k3s_server_url) }}
         dest: "{{ k3s_kubeconfig_local }}"
-        mode: "0600"
+        mode: "0644"
       delegate_to: localhost
       become: false
       no_log: true

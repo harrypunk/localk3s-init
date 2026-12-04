@@ -14,11 +14,3 @@
       ansible.builtin.include_tasks: tasks/verify_artifacts.yml
       vars:
         verify_airgap_images: true
-
-- name: Validate cluster node DNS
-  hosts: k3s_cluster
-  gather_facts: false
-  any_errors_fatal: true
-  tasks:
-    - name: Verify K3s API and registry name resolution
-      ansible.builtin.include_tasks: tasks/check_dns.yml

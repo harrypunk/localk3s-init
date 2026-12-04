@@ -76,18 +76,20 @@ mirrors:
 ```
 
 The K3s archive contains K3s system images only. Application and Envoy images
-must be published to the local registry or imported separately.
+can be published to this temporary local registry or imported separately.
+`registry.lan` needs to resolve only when pulling images from that registry;
+it is not an installation or upgrade dependency.
 
-DNS is managed outside this project. `k3s.lan` and `registry.lan` must resolve
-on every node. Installation and upgrade fail before copying any files if either
-lookup fails.
+Core installation and upgrade do not require local DNS. Agents and the generated
+admin kubeconfig use the server inventory address `192.168.249.1`. The optional
+`k3s.lan` name and that address are included as TLS SANs.
 
 ## Rebuild the cluster
 
 **Removal permanently deletes the old cluster, its local datastore, and
 local-path persistent-volume data. Verify all backups first.**
 
-Check the inventory, playbooks, release artifacts, and DNS before removing the
+Check the inventory, playbooks, and release artifacts before removing the
 working cluster:
 
 ```sh
@@ -123,7 +125,7 @@ kubectl get crd gateways.gateway.networking.k8s.io \
 ```
 
 The admin kubeconfig is written to `$HOME/.kubeconfig` by default with mode
-`0600` and points to `https://k3s.lan:6443`. Set `K3S_KUBECONFIG` before running
+`0644` and points to `https://192.168.249.1:6443`. Set `K3S_KUBECONFIG` before running
 `make install` to select another destination. The server generates the
 node-join token dynamically; no shared token is stored in the repository.
 

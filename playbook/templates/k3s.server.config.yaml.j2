@@ -1,6 +1,7 @@
-write-kubeconfig-mode: "0600"
+write-kubeconfig-mode: "0644"
 tls-san:
   - "{{ k3s_api_hostname }}"
+  - "{{ node_ip }}"
 node-name: "{{ node_name }}"
 node-ip: "{{ node_ip }}"
 node-external-ip: "{{ node_ip }}"

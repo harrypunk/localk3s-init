@@ -15,14 +15,6 @@
       vars:
         verify_airgap_images: true
 
-- name: Check LAN DNS on every cluster node
-  hosts: k3s_cluster
-  gather_facts: false
-  any_errors_fatal: true
-  tasks:
-    - name: Verify K3s API and registry name resolution
-      ansible.builtin.include_tasks: tasks/check_dns.yml
-
 - name: Upgrade the K3s server
   hosts: k3s_server
   become: true
