@@ -1,0 +1,24 @@
+---
+- name: Resolve required LAN names
+  ansible.builtin.command:
+    argv:
+      - getent
+      - hosts
+      - "{{ item }}"
+  loop:
+    - "{{ k3s_api_hostname }}"
+    - "{{ registry_lan_hostname }}"
+  register: k3s_dns_lookups
+  changed_when: false
+  failed_when: false
+
+- name: Require working K3s API and registry DNS
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+    fail_msg: >-
+      {{ item.item }} does not resolve on {{ inventory_hostname }}.
+      Fix LAN DNS before installing or upgrading K3s.
+  loop: "{{ k3s_dns_lookups.results }}"
+  loop_control:
+    label: "{{ item.item }}"

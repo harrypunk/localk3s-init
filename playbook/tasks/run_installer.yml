@@ -1,0 +1,9 @@
+---
+- name: Run the official K3s installer in air-gap mode
+  ansible.builtin.script:
+    cmd: "{{ k3s_artifact_dir }}/k3s-install.sh"
+    executable: /bin/bash
+  environment:
+    INSTALL_K3S_SKIP_DOWNLOAD: "true"
+    INSTALL_K3S_EXEC: "{{ k3s_role }}"
+  register: k3s_installer_result

@@ -1,0 +1,8 @@
+server: "{{ k3s_server_url }}"
+token: "{{ hostvars[groups['k3s_server'][0]]['k3s_node_token'] }}"
+node-name: "{{ node_name }}"
+node-ip: "{{ node_ip }}"
+node-external-ip: "{{ node_ip }}"
+{% if flannel_iface is defined and flannel_iface %}
+flannel-iface: "{{ flannel_iface }}"
+{% endif %}

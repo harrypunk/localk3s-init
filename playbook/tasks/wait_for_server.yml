@@ -1,0 +1,18 @@
+---
+- name: Wait for the K3s admin kubeconfig
+  ansible.builtin.wait_for:
+    path: "{{ k3s_etc_dir }}/k3s.yaml"
+    timeout: 300
+
+- name: Wait for the Kubernetes API to become ready
+  ansible.builtin.command:
+    argv:
+      - "{{ k3s_install_dir }}/k3s"
+      - kubectl
+      - get
+      - --raw=/readyz
+  register: k3s_api_ready
+  changed_when: false
+  retries: 60
+  delay: 5
+  until: k3s_api_ready.stdout | trim == 'ok'

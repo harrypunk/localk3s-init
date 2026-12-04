@@ -1,11 +1,152 @@
-# K3s Air-Gap Installation with Ansible (HA with kube-vip)
+# Air-gapped single-server K3s with Ansible
 
-This Ansible playbook installs K3s in an air-gapped environment with HA using kube-vip. The playbook now uses FQDN format for all Ansible modules, follows best practices for boolean values, and includes improved task naming for better debugging.
+This project rebuilds and manages a small LAN K3s cluster using the official
+K3s installation script and locally staged release artifacts.
 
-## Changes
+## Architecture
 
-- Updated all Ansible modules in `k3s-install.yml` to use FQDN format (e.g., `ansible.builtin.copy` instead of `copy`)
-- Updated boolean values in `k3s-install.yml` to use `true`/`false` instead of `yes`/`no`
-- Updated task names in `k3s-install.yml` to include `{{ inventory_hostname }}` for better identification
-- Updated `k3s.service.j2` template to use `{{ inventory_hostname }}` for the `--tls-san` parameter instead of hardcoded `k3s.lan`
+| Inventory host | Kubernetes name | Address | Role |
+| --- | --- | --- | --- |
+| `linux3.lan` | `center` | `192.168.249.1` | K3s server, SQLite datastore |
+| `linux1.lan` | `fedora1` | `192.168.249.3` | K3s agent |
+| `linux2.lan` | `fedora2` | `192.168.249.4` | K3s agent |
 
+The server is schedulable and remains the control-plane/datastore single point
+of failure. All nodes use embedded containerd. Docker, external PostgreSQL,
+MetalLB, and custom K3s systemd units are not used.
+
+K3s ServiceLB and Gateway API CRDs are enabled. Traefik is disabled because
+Envoy Gateway provides the HTTP and TCP routing used by the applications.
+ServiceLB exposes Envoy through node IPs rather than MetalLB-style virtual IPs.
+
+The existing shared gateway uses these external TCP ports:
+
+- `80` and `443`: HTTP and HTTPS
+- `9022`: Gitea SSH, forwarded to Gitea port 22
+- `9030`: TiDB, forwarded to TiDB port 4000
+
+Envoy Gateway and application workloads are managed outside this repository.
+Install Envoy before restoring HTTPRoute or TCPRoute workloads. Ensure its
+images, proxy images, and chart/manifests are available locally.
+
+## Air-gap artifacts
+
+The selected release is configured in `playbook/group_vars/all.yaml`.
+The initial target is `v1.37.2+k3s1`, with artifacts in:
+
+```text
+/home/j9/Downloads/k3s-v1.37.2/
+├── k3s
+├── k3s-airgap-images-amd64.tar.gz
+├── k3s-install.sh
+└── sha256sum-amd64.txt
+```
+
+The binary and image archive are checked against pinned SHA-256 values before
+installation or upgrade. The playbook also checks the version reported by each
+staged binary. Keep the version, artifact directory, and both hashes in sync
+when selecting another release.
+
+Only Ansible built-in modules are required; `community.docker` is no longer
+needed. The current Fedora hosts have SELinux disabled. If SELinux is enabled
+later, stage and install the appropriate K3s SELinux package before running the
+installer in an air-gapped environment.
+
+## Local container registry
+
+Every node receives `/etc/rancher/k3s/registries.yaml` with this HTTP endpoint:
+
+```yaml
+mirrors:
+  "registry.lan:9002":
+    endpoint:
+      - "http://registry.lan:9002"
+```
+
+The K3s archive contains K3s system images only. Application and Envoy images
+must be published to the local registry or imported separately.
+
+DNS is managed outside this project. `k3s.lan` and `registry.lan` must resolve
+on every node. Installation and upgrade fail before copying any files if either
+lookup fails.
+
+## Rebuild the cluster
+
+**Removal permanently deletes the old cluster, its local datastore, and
+local-path persistent-volume data. Verify all backups first.**
+
+Check the inventory, playbooks, release artifacts, and DNS before removing the
+working cluster:
+
+```sh
+make ping
+make syntax
+make preflight
+```
+
+`make preflight` makes no changes. It must succeed before continuing.
+
+For the one-time migration from the old manually installed three-server
+cluster, remove it explicitly:
+
+```sh
+make uninstall CONFIRM_DESTROY=destroy-k3s
+```
+
+The removal play disables and deletes the old daily-shutdown units. It uses the
+official uninstall scripts when available and generates them temporarily for
+the legacy installation. It does not prune Docker, reboot hosts, or remove data
+from the old external PostgreSQL server.
+
+Install the new single-server cluster:
+
+```sh
+make install
+export KUBECONFIG="$PWD/.kubeconfig"
+kubectl get nodes -o wide
+kubectl get crd gateways.gateway.networking.k8s.io \
+  httproutes.gateway.networking.k8s.io \
+  tcproutes.gateway.networking.k8s.io
+```
+
+The admin kubeconfig is written locally as `.kubeconfig` with mode `0600` and
+is excluded from Git. It points to `https://k3s.lan:6443`. The server generates
+the node-join token dynamically; no shared token is stored in the repository.
+
+After installation:
+
+1. Install Envoy Gateway using locally available charts and images.
+2. Restore the GatewayClass, shared Gateway, routes, and applications.
+3. Verify that ServiceLB advertises the intended node IPs and that ports 80,
+   443, 9022, and 9030 are reachable.
+4. Restore application data and update DNS records away from old MetalLB IPs.
+5. Retire the old external PostgreSQL service separately only after verifying
+   the new cluster and restored applications.
+
+## Upgrades
+
+Back up the SQLite datastore, K3s server state, and application persistent data
+before every upgrade. A single server does not provide control-plane redundancy
+during the operation.
+
+Download and verify a complete matching artifact set, then update the version,
+artifact directory, and hashes in `playbook/group_vars/all.yaml`. Run:
+
+```sh
+make upgrade
+```
+
+The playbook upgrades the server first and then each agent. It rejects
+downgrades and upgrades that skip a Kubernetes minor release. Future upgrades
+must still follow the official K3s version-skew requirements.
+
+## Uninstall
+
+```sh
+make uninstall CONFIRM_DESTROY=destroy-k3s
+```
+
+This uses `/usr/local/bin/k3s-uninstall.sh` on the server and
+`/usr/local/bin/k3s-agent-uninstall.sh` on agents. As documented by K3s, this
+deletes local cluster and local-path data. External datastores and external
+persistent volumes are not removed.

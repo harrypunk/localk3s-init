@@ -1,0 +1,86 @@
+---
+- name: Validate the air-gap upgrade
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require exactly one K3s server
+      ansible.builtin.assert:
+        that:
+          - groups['k3s_server'] | default([]) | length == 1
+        fail_msg: "Define exactly one k3s_server host."
+
+    - name: Verify local K3s release artifacts
+      ansible.builtin.include_tasks: tasks/verify_artifacts.yml
+      vars:
+        verify_airgap_images: true
+
+- name: Check LAN DNS on every cluster node
+  hosts: k3s_cluster
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Verify K3s API and registry name resolution
+      ansible.builtin.include_tasks: tasks/check_dns.yml
+
+- name: Upgrade the K3s server
+  hosts: k3s_server
+  become: true
+  any_errors_fatal: true
+  vars:
+    k3s_role: server
+  tasks:
+    - name: Check that the requested upgrade is supported
+      ansible.builtin.include_tasks: tasks/check_upgrade.yml
+
+    - name: Stage the server release artifacts
+      ansible.builtin.include_tasks: tasks/stage_artifacts.yml
+
+    - name: Run the official server upgrader
+      ansible.builtin.include_tasks: tasks/run_installer.yml
+
+    - name: Wait for the upgraded server API
+      ansible.builtin.include_tasks: tasks/wait_for_server.yml
+
+    - name: Verify the upgraded server node
+      ansible.builtin.include_tasks: tasks/wait_for_node.yml
+
+- name: Upgrade K3s agents one at a time
+  hosts: k3s_agents
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  vars:
+    k3s_role: agent
+  tasks:
+    - name: Check that the requested upgrade is supported
+      ansible.builtin.include_tasks: tasks/check_upgrade.yml
+
+    - name: Stage the agent release artifacts
+      ansible.builtin.include_tasks: tasks/stage_artifacts.yml
+
+    - name: Run the official agent upgrader
+      ansible.builtin.include_tasks: tasks/run_installer.yml
+
+    - name: Verify the upgraded agent node
+      ansible.builtin.include_tasks: tasks/wait_for_node.yml
+
+- name: Verify the upgraded cluster
+  hosts: k3s_server
+  become: true
+  tasks:
+    - name: List cluster nodes and versions
+      ansible.builtin.command:
+        argv:
+          - "{{ k3s_install_dir }}/k3s"
+          - kubectl
+          - get
+          - nodes
+          - -o
+          - wide
+      register: k3s_nodes
+      changed_when: false
+
+    - name: Show cluster nodes and versions
+      ansible.builtin.debug:
+        var: k3s_nodes.stdout_lines

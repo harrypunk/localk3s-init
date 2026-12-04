@@ -1,0 +1,16 @@
+k3s_cluster:
+  children:
+    k3s_server:
+      hosts:
+        linux3.lan:
+          node_ip: "192.168.249.1"
+          node_name: "center"
+          flannel_iface: "br-lan"
+    k3s_agents:
+      hosts:
+        linux1.lan:
+          node_ip: "192.168.249.3"
+          node_name: "fedora1"
+        linux2.lan:
+          node_ip: "192.168.249.4"
+          node_name: "fedora2"

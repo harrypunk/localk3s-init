@@ -1,0 +1,33 @@
+---
+- name: Wait for {{ node_name }} to become Ready
+  ansible.builtin.command:
+    argv:
+      - "{{ k3s_install_dir }}/k3s"
+      - kubectl
+      - wait
+      - --for=condition=Ready
+      - "node/{{ node_name }}"
+      - --timeout=10s
+  delegate_to: "{{ groups['k3s_server'][0] }}"
+  register: k3s_node_ready
+  changed_when: false
+  retries: 60
+  delay: 5
+  until: k3s_node_ready.rc == 0
+
+- name: Verify {{ node_name }} runs {{ k3s_version }}
+  ansible.builtin.command:
+    argv:
+      - "{{ k3s_install_dir }}/k3s"
+      - kubectl
+      - get
+      - node
+      - "{{ node_name }}"
+      - -o
+      - "jsonpath={.status.nodeInfo.kubeletVersion}"
+  delegate_to: "{{ groups['k3s_server'][0] }}"
+  register: k3s_node_version
+  changed_when: false
+  retries: 30
+  delay: 5
+  until: k3s_node_version.stdout == k3s_version

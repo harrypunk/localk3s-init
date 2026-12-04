@@ -1,49 +1,149 @@
 ---
-- name: Install K3s on air-gapped environment
-  hosts: k3s_node
+- name: Validate the air-gap installation
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require exactly one K3s server
+      ansible.builtin.assert:
+        that:
+          - groups['k3s_server'] | default([]) | length == 1
+          - groups['k3s_agents'] | default([]) | length > 0
+        fail_msg: "Define one k3s_server and at least one k3s_agents host."
+
+    - name: Verify local K3s release artifacts
+      ansible.builtin.include_tasks: tasks/verify_artifacts.yml
+      vars:
+        verify_airgap_images: true
+
+- name: Check LAN DNS on every cluster node
+  hosts: k3s_cluster
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Verify K3s API and registry name resolution
+      ansible.builtin.include_tasks: tasks/check_dns.yml
+
+- name: Stage K3s artifacts on every cluster node
+  hosts: k3s_cluster
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Stage binaries, images, and registry configuration
+      ansible.builtin.include_tasks: tasks/stage_artifacts.yml
+
+- name: Install the single K3s server
+  hosts: k3s_server
   become: true
   any_errors_fatal: true
   vars:
-    k3s_etc_dir: "/etc/rancher/k3s"
-    k3s_token: "lank3s1234"
-
+    k3s_role: server
   tasks:
-    - name: Create k3s dir {{ inventory_hostname }}
-      ansible.builtin.file:
-        path: "{{ k3s_etc_dir }}"
-        state: directory
-        recurse: true
-        mode: '0755'
-
-    - name: Create K3s config file on {{ inventory_hostname }}
+    - name: Configure the K3s server
       ansible.builtin.template:
-        src: k3s.config.yaml.j2
+        src: k3s.server.config.yaml.j2
         dest: "{{ k3s_etc_dir }}/config.yaml"
-        mode: '644'
+        mode: "0600"
 
-    - name: Create K3s service file on {{ inventory_hostname }}
-      ansible.builtin.template:
-        src: k3s.service.j2
-        dest: /etc/systemd/system/k3s.service
-        mode: '644'
+    - name: Install and start the K3s server
+      ansible.builtin.include_tasks: tasks/run_installer.yml
 
-    - name: Reload systemd on {{ inventory_hostname }}
-      ansible.builtin.systemd:
-        daemon_reload: true
+    - name: Wait for the server API
+      ansible.builtin.include_tasks: tasks/wait_for_server.yml
 
-    - name: Install K3s server on {{ inventory_hostname }}
-      ansible.builtin.systemd:
-        name: k3s
-        enabled: true
-        state: started
+    - name: Verify the server node
+      ansible.builtin.include_tasks: tasks/wait_for_node.yml
 
-    - name: Wait for K3s to be ready on {{ inventory_hostname }}
-      ansible.builtin.wait_for:
-        path: "{{ k3s_etc_dir }}/k3s.yaml"
-        timeout: 300
+    - name: Read the generated node token
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/node-token
+      register: k3s_server_node_token
+      no_log: true
 
-    - name: Get Kubernetes config from {{ inventory_hostname }}
-      ansible.builtin.fetch:
+    - name: Make the generated token available to agent installation
+      ansible.builtin.set_fact:
+        k3s_node_token: "{{ k3s_server_node_token.content | b64decode | trim }}"
+      no_log: true
+
+    - name: Read the generated admin kubeconfig
+      ansible.builtin.slurp:
         src: "{{ k3s_etc_dir }}/k3s.yaml"
-        dest: /tmp/k3s.kubeconfig.yaml
-        flat: true
+      register: k3s_admin_kubeconfig
+      no_log: true
+
+    - name: Save a local kubeconfig using the LAN API endpoint
+      ansible.builtin.copy:
+        content: >-
+          {{ k3s_admin_kubeconfig.content | b64decode |
+             replace('https://127.0.0.1:6443', k3s_server_url) }}
+        dest: "{{ k3s_kubeconfig_local }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+- name: Join K3s agents one at a time
+  hosts: k3s_agents
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  vars:
+    k3s_role: agent
+  tasks:
+    - name: Configure the K3s agent
+      ansible.builtin.template:
+        src: k3s.agent.config.yaml.j2
+        dest: "{{ k3s_etc_dir }}/config.yaml"
+        mode: "0600"
+      no_log: true
+
+    - name: Install and start the K3s agent
+      ansible.builtin.include_tasks: tasks/run_installer.yml
+
+    - name: Verify the agent node
+      ansible.builtin.include_tasks: tasks/wait_for_node.yml
+
+- name: Verify the new cluster
+  hosts: k3s_server
+  become: true
+  tasks:
+    - name: Wait for bundled Gateway API CRDs
+      ansible.builtin.command:
+        argv:
+          - "{{ k3s_install_dir }}/k3s"
+          - kubectl
+          - wait
+          - --for=condition=Established
+          - crd/gateways.gateway.networking.k8s.io
+          - crd/httproutes.gateway.networking.k8s.io
+          - crd/tcproutes.gateway.networking.k8s.io
+          - --timeout=10s
+      register: k3s_gateway_crds
+      changed_when: false
+      retries: 60
+      delay: 5
+      until: k3s_gateway_crds.rc == 0
+
+    - name: List cluster nodes
+      ansible.builtin.command:
+        argv:
+          - "{{ k3s_install_dir }}/k3s"
+          - kubectl
+          - get
+          - nodes
+          - -o
+          - wide
+      register: k3s_nodes
+      changed_when: false
+
+    - name: Show cluster nodes
+      ansible.builtin.debug:
+        var: k3s_nodes.stdout_lines
+
+    - name: Show required post-install steps
+      ansible.builtin.debug:
+        msg:
+          - "Use the local kubeconfig with: export KUBECONFIG={{ k3s_kubeconfig_local }}"
+          - "Install Envoy Gateway before restoring HTTPRoute or TCPRoute workloads."
+          - "The existing gateway uses ports 80, 443, 9022, and 9030."
+          - "Restore application data only after the gateway and registry are verified."

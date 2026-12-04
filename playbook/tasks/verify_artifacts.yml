@@ -1,0 +1,41 @@
+---
+- name: Check local K3s binary
+  ansible.builtin.stat:
+    path: "{{ k3s_artifact_dir }}/k3s"
+    checksum_algorithm: sha256
+  register: k3s_binary_artifact
+
+- name: Check local K3s install script
+  ansible.builtin.stat:
+    path: "{{ k3s_artifact_dir }}/k3s-install.sh"
+  register: k3s_install_script_artifact
+
+- name: Check local K3s air-gap image archive
+  ansible.builtin.stat:
+    path: "{{ k3s_artifact_dir }}/{{ k3s_airgap_images_name }}"
+    checksum_algorithm: sha256
+  register: k3s_images_artifact
+  when: verify_airgap_images | default(true) | bool
+
+- name: Validate K3s binary and install script
+  ansible.builtin.assert:
+    that:
+      - k3s_binary_artifact.stat.exists | default(false)
+      - k3s_binary_artifact.stat.isreg | default(false)
+      - k3s_binary_artifact.stat.checksum | default('') == k3s_binary_sha256
+      - k3s_install_script_artifact.stat.exists | default(false)
+      - k3s_install_script_artifact.stat.isreg | default(false)
+    fail_msg: >-
+      K3s binary or install script is missing, or the binary checksum does not
+      match k3s_binary_sha256. Check k3s_artifact_dir and the release artifacts.
+
+- name: Validate K3s air-gap image archive
+  ansible.builtin.assert:
+    that:
+      - k3s_images_artifact.stat.exists | default(false)
+      - k3s_images_artifact.stat.isreg | default(false)
+      - k3s_images_artifact.stat.checksum | default('') == k3s_airgap_images_sha256
+    fail_msg: >-
+      The air-gap image archive is missing or does not match
+      k3s_airgap_images_sha256. Keep the binary, images, and version in sync.
+  when: verify_airgap_images | default(true) | bool

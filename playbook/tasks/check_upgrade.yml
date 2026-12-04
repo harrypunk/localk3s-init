@@ -1,0 +1,25 @@
+---
+- name: Read the installed K3s version
+  ansible.builtin.command:
+    argv:
+      - "{{ k3s_install_dir }}/k3s"
+      - --version
+  register: k3s_current_version
+  changed_when: false
+
+- name: Parse current and target minor versions
+  ansible.builtin.set_fact:
+    k3s_current_major: "{{ k3s_current_version.stdout_lines[0] | regex_replace('^k3s version v([0-9]+)\\..*$', '\\1') }}"
+    k3s_current_minor: "{{ k3s_current_version.stdout_lines[0] | regex_replace('^k3s version v[0-9]+\\.([0-9]+)\\..*$', '\\1') }}"
+    k3s_target_major: "{{ k3s_version | regex_replace('^v([0-9]+)\\..*$', '\\1') }}"
+    k3s_target_minor: "{{ k3s_version | regex_replace('^v[0-9]+\\.([0-9]+)\\..*$', '\\1') }}"
+
+- name: Prevent downgrades and skipped minor releases
+  ansible.builtin.assert:
+    that:
+      - k3s_target_major | int == k3s_current_major | int
+      - k3s_target_minor | int >= k3s_current_minor | int
+      - k3s_target_minor | int <= (k3s_current_minor | int) + 1
+    fail_msg: >-
+      Unsafe version change from {{ k3s_current_version.stdout }} to
+      {{ k3s_version }}. Upgrade one Kubernetes minor release at a time.

@@ -1,8 +1,19 @@
-registry_lan: registry.lan:9002
-k3s_vip_address: "192.168.4.100"
-k3s_db_tag: "251109"
-k3s_db_name: "k3s_db"
-k3s_postgres_db: "k3sdb"
-k3s_postgres_user: "user3"
-k3s_postgres_password: "localk3s12345"
-k3s_db_url: "postgresql://{{ k3s_postgres_user }}:{{ k3s_postgres_password }}@db.lan:5432/{{ k3s_postgres_db }}"
+k3s_version: "v1.37.2+k3s1"
+k3s_artifact_dir: "/home/j9/Downloads/k3s-v1.37.2"
+k3s_architecture: "amd64"
+k3s_binary_sha256: "265b3ee6a3198ef14033c63ef46cbb32370d83795199fb6d1b01f21575eddbda"
+k3s_airgap_images_sha256: "e84634a045b48ba5429fa0769987a362ba32a9196c0c2ca0b63be8f28da19d6c"
+
+k3s_airgap_images_name: "k3s-airgap-images-{{ k3s_architecture }}.tar.gz"
+k3s_install_dir: "/usr/local/bin"
+k3s_etc_dir: "/etc/rancher/k3s"
+k3s_images_dir: "/var/lib/rancher/k3s/agent/images"
+k3s_remote_image_archive: "{{ k3s_images_dir }}/{{ k3s_airgap_images_name }}"
+k3s_kubeconfig_local: "{{ playbook_dir }}/../.kubeconfig"
+
+k3s_api_hostname: "k3s.lan"
+k3s_server_url: "https://{{ k3s_api_hostname }}:6443"
+
+registry_lan_hostname: "registry.lan"
+registry_lan: "{{ registry_lan_hostname }}:9002"
+registry_lan_scheme: "http"

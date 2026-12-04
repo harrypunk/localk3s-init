@@ -1,28 +1,29 @@
-.PHONY: ping \
-	syntax-check \
-	full-install \
-	db
+.PHONY: ping syntax preflight install upgrade uninstall
 
 ANSIBLE_OPTS ?= --ask-become-pass
-
-ENV ?= stage
-INVENTORIES := -i stage.yaml
-ifeq ($(ENV), prod)
-	INVENTORIES := -i production.yaml
-else ifeq ($(ENV), all)
-	INVENTORIES += -i production.yaml
-endif
+INVENTORY ?= inventory.yaml
+PLAYBOOKS := playbook/preflight.yml playbook/install.yml playbook/upgrade.yml playbook/remove.yml
+CONFIRM_DESTROY ?=
 
 ping:
-	ansible k3s_node -m ping $(INVENTORIES)
-	
+	ansible k3s_cluster -m ping -i $(INVENTORY)
+
 syntax:
-	ansible-playbook --syntax-check playbook/*.yml
+	ansible-playbook --syntax-check -i $(INVENTORY) $(PLAYBOOKS)
 
-%: playbook/%.yml
-	ansible-playbook $(ANSIBLE_OPTS) $< $(INVENTORIES)
+preflight:
+	ansible-playbook -i $(INVENTORY) playbook/preflight.yml
 
-full-install: prepare registrylan install
+install:
+	ansible-playbook $(ANSIBLE_OPTS) -i $(INVENTORY) playbook/install.yml
 
-db: playbook/reset-k3sdb.yml
-	ansible-playbook $(ANSIBLE_OPTS) $< -i db.yaml
+upgrade:
+	ansible-playbook $(ANSIBLE_OPTS) -i $(INVENTORY) playbook/upgrade.yml
+
+uninstall:
+	@if [ "$(CONFIRM_DESTROY)" != "destroy-k3s" ]; then \
+		echo "Refusing to remove K3s. Use CONFIRM_DESTROY=destroy-k3s after verifying backups."; \
+		exit 1; \
+	fi
+	ansible-playbook $(ANSIBLE_OPTS) -i $(INVENTORY) playbook/remove.yml \
+		-e confirm_destroy=$(CONFIRM_DESTROY)

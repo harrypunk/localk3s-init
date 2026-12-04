@@ -1,0 +1,59 @@
+---
+- name: Create K3s directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ k3s_etc_dir }}"
+    - "{{ k3s_images_dir }}"
+
+- name: Install the selected K3s binary
+  ansible.builtin.copy:
+    src: "{{ k3s_artifact_dir }}/k3s"
+    dest: "{{ k3s_install_dir }}/k3s"
+    mode: "0755"
+
+- name: Stage the selected air-gap images
+  ansible.builtin.copy:
+    src: "{{ k3s_artifact_dir }}/{{ k3s_airgap_images_name }}"
+    dest: "{{ k3s_remote_image_archive }}"
+    mode: "0644"
+
+- name: Configure the local registry for containerd
+  ansible.builtin.template:
+    src: registries.yaml.j2
+    dest: "{{ k3s_etc_dir }}/registries.yaml"
+    mode: "0644"
+
+- name: Find superseded K3s air-gap archives
+  ansible.builtin.find:
+    paths: "{{ k3s_images_dir }}"
+    patterns: "k3s-airgap-images-*.tar*"
+    file_type: file
+  register: k3s_old_image_archives
+
+- name: Remove superseded K3s air-gap archives
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ k3s_old_image_archives.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: item.path != k3s_remote_image_archive
+
+- name: Verify the staged K3s binary version
+  ansible.builtin.command:
+    argv:
+      - "{{ k3s_install_dir }}/k3s"
+      - --version
+  register: k3s_staged_version
+  changed_when: false
+
+- name: Confirm the staged binary matches the requested release
+  ansible.builtin.assert:
+    that:
+      - k3s_version in k3s_staged_version.stdout
+    fail_msg: >-
+      Staged binary reported '{{ k3s_staged_version.stdout }}', expected
+      {{ k3s_version }}. Do not mix artifacts from different releases.
