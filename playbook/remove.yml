@@ -1,9 +1,13 @@
 ---
-- name: Inspect the existing K3s installations
+- name: Verify official K3s uninstall scripts
   hosts: k3s_cluster
   become: true
   gather_facts: false
   any_errors_fatal: true
+  vars:
+    k3s_uninstall_script: >-
+      {{ k3s_install_dir }}/{{ 'k3s-agent-uninstall.sh'
+      if inventory_hostname in groups['k3s_agents'] else 'k3s-uninstall.sh' }}
   tasks:
     - name: Require explicit confirmation before destroying K3s data
       ansible.builtin.assert:
@@ -13,172 +17,36 @@
           This removes the cluster and local persistent-volume data.
           Re-run with -e confirm_destroy=destroy-k3s after verifying backups.
 
-    - name: Check for the legacy shutdown timer
+    - name: Locate the official uninstall script
       ansible.builtin.stat:
-        path: /etc/systemd/system/k3s-daily-shutdown.timer
-      register: k3s_shutdown_timer
+        path: "{{ k3s_uninstall_script }}"
+      register: k3s_official_uninstall
 
-    - name: Disable the legacy shutdown timer
-      ansible.builtin.systemd_service:
-        name: k3s-daily-shutdown.timer
-        enabled: false
-        state: stopped
-      when: k3s_shutdown_timer.stat.exists
+    - name: Refuse unsupported legacy installations
+      ansible.builtin.assert:
+        that:
+          - k3s_official_uninstall.stat.exists
+          - k3s_official_uninstall.stat.isreg
+          - k3s_official_uninstall.stat.executable
+        fail_msg: >-
+          {{ k3s_uninstall_script }} is unavailable on {{ inventory_hostname }}.
+          For the old manually installed cluster, use legacy-remove.yml once.
 
-    - name: Remove legacy shutdown units
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /etc/systemd/system/k3s-daily-shutdown.timer
-        - /etc/systemd/system/k3s-daily-shutdown.service
-
-    - name: Reload systemd after removing legacy shutdown units
-      ansible.builtin.systemd_service:
-        daemon_reload: true
-
-    - name: Check existing K3s service units
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - /etc/systemd/system/k3s.service
-        - /etc/systemd/system/k3s-agent.service
-      register: k3s_service_stats
-
-    - name: Check for official uninstall scripts
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - /usr/local/bin/k3s-uninstall.sh
-        - /usr/local/bin/k3s-agent-uninstall.sh
-      register: k3s_uninstall_stats
-
-    - name: Identify the installed K3s role
-      ansible.builtin.set_fact:
-        k3s_agent_unit_exists: "{{ k3s_service_stats.results[1].stat.exists }}"
-        k3s_server_unit_exists: "{{ k3s_service_stats.results[0].stat.exists }}"
-        k3s_server_uninstall_exists: "{{ k3s_uninstall_stats.results[0].stat.exists }}"
-        k3s_agent_uninstall_exists: "{{ k3s_uninstall_stats.results[1].stat.exists }}"
-
-    - name: Select the correct official uninstall script
-      ansible.builtin.set_fact:
-        k3s_service_name: "{{ 'k3s-agent' if k3s_agent_unit_exists | bool else 'k3s' }}"
-        k3s_uninstall_script: >-
-          {{ k3s_install_dir }}/{{ 'k3s-agent-uninstall.sh'
-          if k3s_agent_unit_exists | bool else 'k3s-uninstall.sh' }}
-        k3s_official_uninstall_present: >-
-          {{ k3s_agent_uninstall_exists
-          if k3s_agent_unit_exists | bool else k3s_server_uninstall_exists }}
-
-    - name: Classify official and legacy installations
-      ansible.builtin.set_fact:
-        k3s_installed: >-
-          {{ k3s_server_unit_exists | bool or k3s_agent_unit_exists | bool or
-             k3s_server_uninstall_exists | bool or k3s_agent_uninstall_exists | bool }}
-        k3s_legacy_install: >-
-          {{ (k3s_server_unit_exists | bool or k3s_agent_unit_exists | bool) and
-             not k3s_official_uninstall_present | bool }}
-
-    - name: Remember that a legacy node needs the local installer
-      ansible.builtin.set_fact:
-        legacy_cleanup_required: true
-      delegate_to: localhost
-      delegate_facts: true
-      when: k3s_legacy_install | bool
-
-- name: Verify artifacts needed for legacy cleanup
-  hosts: localhost
-  connection: local
+- name: Uninstall K3s with the official scripts
+  hosts: k3s_cluster
+  serial: 1
+  become: true
   gather_facts: false
-  tasks:
-    - name: Verify the binary and installer used to generate official cleanup scripts
-      ansible.builtin.include_tasks: tasks/verify_artifacts.yml
-      vars:
-        verify_airgap_images: false
-      when: hostvars['localhost']['legacy_cleanup_required'] | default(false) | bool
-
-- name: Generate official cleanup scripts on legacy installations
-  hosts: k3s_cluster
-  become: true
   any_errors_fatal: true
+  vars:
+    k3s_uninstall_script: >-
+      {{ k3s_install_dir }}/{{ 'k3s-agent-uninstall.sh'
+      if inventory_hostname in groups['k3s_agents'] else 'k3s-uninstall.sh' }}
   tasks:
-    - name: Stage the selected binary for legacy cleanup
-      ansible.builtin.copy:
-        src: "{{ k3s_artifact_dir }}/k3s"
-        dest: "{{ k3s_install_dir }}/k3s"
-        mode: "0755"
-      when: k3s_legacy_install | bool
-
-    - name: Generate official scripts without enabling or starting K3s
-      ansible.builtin.script:
-        cmd: "{{ k3s_artifact_dir }}/k3s-install.sh"
-        executable: /bin/bash
-      environment:
-        INSTALL_K3S_SKIP_DOWNLOAD: "true"
-        INSTALL_K3S_SKIP_ENABLE: "true"
-        INSTALL_K3S_SKIP_START: "true"
-        INSTALL_K3S_EXEC: "{{ 'agent' if k3s_agent_unit_exists | bool else 'server' }}"
-      when: k3s_legacy_install | bool
-
-- name: Remove K3s from every cluster node
-  hosts: k3s_cluster
-  become: true
-  any_errors_fatal: true
-  tasks:
-    - name: Stop and disable the existing K3s service
-      ansible.builtin.systemd_service:
-        name: "{{ k3s_service_name }}"
-        enabled: false
-        state: stopped
-      when:
-        - k3s_installed | bool
-        - k3s_server_unit_exists | bool or k3s_agent_unit_exists | bool
-
-    - name: Check for Docker on legacy nodes
-      ansible.builtin.command:
-        argv:
-          - docker
-          - --version
-      register: k3s_legacy_docker
-      changed_when: false
-      failed_when: false
-      when: k3s_legacy_install | bool
-
-    - name: Find legacy Kubernetes containers in Docker
-      ansible.builtin.command:
-        argv:
-          - docker
-          - ps
-          - -aq
-          - --filter
-          - name=k8s_
-      register: k3s_legacy_containers
-      changed_when: false
-      when:
-        - k3s_legacy_install | bool
-        - k3s_legacy_docker.rc | default(1) == 0
-
-    - name: Stop legacy Kubernetes containers in Docker
-      ansible.builtin.command:
-        argv: "{{ ['docker', 'stop'] + k3s_legacy_containers.stdout_lines }}"
-      when:
-        - k3s_legacy_install | bool
-        - k3s_legacy_docker.rc | default(1) == 0
-        - k3s_legacy_containers.stdout_lines | default([]) | length > 0
-
-    - name: Remove legacy Kubernetes containers in Docker
-      ansible.builtin.command:
-        argv: "{{ ['docker', 'rm', '-v'] + k3s_legacy_containers.stdout_lines }}"
-      when:
-        - k3s_legacy_install | bool
-        - k3s_legacy_docker.rc | default(1) == 0
-        - k3s_legacy_containers.stdout_lines | default([]) | length > 0
-
     - name: Run the official K3s uninstall script
       ansible.builtin.command:
         argv:
           - "{{ k3s_uninstall_script }}"
-      when: k3s_installed | bool
 
     - name: Reload systemd after cleanup
       ansible.builtin.systemd_service:

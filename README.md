@@ -32,19 +32,31 @@ images, proxy images, and chart/manifests are available locally.
 ## Air-gap artifacts
 
 The selected release is configured in `playbook/group_vars/all.yaml`.
-The initial target is `v1.37.2+k3s1`, with artifacts in:
+The initial target is `v1.37.2+k3s1`. Artifacts are read from `/tmp/k3s` by
+default, so the versioned download directory can be linked once:
+
+```sh
+ln -sfn "$HOME/Downloads/k3s-v1.37.2" /tmp/k3s
+```
+
+The resolved directory must contain:
 
 ```text
-/home/j9/Downloads/k3s-v1.37.2/
-├── k3s
-├── k3s-airgap-images-amd64.tar.gz
-├── k3s-install.sh
-└── sha256sum-amd64.txt
+k3s
+k3s-airgap-images-amd64.tar.gz
+k3s-install.sh
+sha256sum-amd64.txt
+```
+
+Set `K3S_ARTIFACT_DIR` to use another location without creating a symlink:
+
+```sh
+export K3S_ARTIFACT_DIR="$HOME/Downloads/k3s-v1.37.2"
 ```
 
 The binary and image archive are checked against pinned SHA-256 values before
 installation or upgrade. The playbook also checks the version reported by each
-staged binary. Keep the version, artifact directory, and both hashes in sync
+staged binary. Keep the version, selected artifacts, and both hashes in sync
 when selecting another release.
 
 Only Ansible built-in modules are required; `community.docker` is no longer
@@ -90,28 +102,30 @@ For the one-time migration from the old manually installed three-server
 cluster, remove it explicitly:
 
 ```sh
-make uninstall CONFIRM_DESTROY=destroy-k3s
+make legacy-uninstall CONFIRM_DESTROY=destroy-k3s
 ```
 
-The removal play disables and deletes the old daily-shutdown units. It uses the
-official uninstall scripts when available and generates them temporarily for
-the legacy installation. It does not prune Docker, reboot hosts, or remove data
-from the old external PostgreSQL server.
+`playbook/legacy-remove.yml` is the one-time migration path for the old manually
+installed Docker-based cluster. It generates the official cleanup scripts,
+removes only labeled Kubernetes containers, and leaves Docker volumes,
+non-Kubernetes containers, and external PostgreSQL data alone. It does not
+reboot hosts. This file can be deleted after migration.
 
 Install the new single-server cluster:
 
 ```sh
 make install
-export KUBECONFIG="$PWD/.kubeconfig"
+export KUBECONFIG="$HOME/.kubeconfig"
 kubectl get nodes -o wide
 kubectl get crd gateways.gateway.networking.k8s.io \
   httproutes.gateway.networking.k8s.io \
   tcproutes.gateway.networking.k8s.io
 ```
 
-The admin kubeconfig is written locally as `.kubeconfig` with mode `0600` and
-is excluded from Git. It points to `https://k3s.lan:6443`. The server generates
-the node-join token dynamically; no shared token is stored in the repository.
+The admin kubeconfig is written to `$HOME/.kubeconfig` by default with mode
+`0600` and points to `https://k3s.lan:6443`. Set `K3S_KUBECONFIG` before running
+`make install` to select another destination. The server generates the
+node-join token dynamically; no shared token is stored in the repository.
 
 After installation:
 
@@ -129,16 +143,19 @@ Back up the SQLite datastore, K3s server state, and application persistent data
 before every upgrade. A single server does not provide control-plane redundancy
 during the operation.
 
-Download and verify a complete matching artifact set, then update the version,
-artifact directory, and hashes in `playbook/group_vars/all.yaml`. Run:
+Download and verify a complete matching artifact set, then update the version
+and hashes in `playbook/group_vars/all.yaml`. Point the `/tmp/k3s` symlink or
+`K3S_ARTIFACT_DIR` at the new artifacts. Run:
 
 ```sh
 make upgrade
 ```
 
-The playbook upgrades the server first and then each agent. It rejects
-downgrades and upgrades that skip a Kubernetes minor release. Future upgrades
-must still follow the official K3s version-skew requirements.
+The playbook upgrades the server first and then each agent. It forces the
+official installer to restart services so newly staged binaries and configuration
+become active. It rejects downgrades, including patch and K3s build downgrades,
+and upgrades that skip a Kubernetes minor release. Future upgrades must still
+follow the official K3s version-skew requirements.
 
 ## Uninstall
 
@@ -147,6 +164,8 @@ make uninstall CONFIRM_DESTROY=destroy-k3s
 ```
 
 This uses `/usr/local/bin/k3s-uninstall.sh` on the server and
-`/usr/local/bin/k3s-agent-uninstall.sh` on agents. As documented by K3s, this
-deletes local cluster and local-path data. External datastores and external
-persistent volumes are not removed.
+`/usr/local/bin/k3s-agent-uninstall.sh` on agents. It refuses to run if those
+scripts are unavailable; legacy support is intentionally kept separate in
+`playbook/legacy-remove.yml`. As documented by K3s, uninstalling deletes local
+cluster and local-path data. External datastores and external persistent volumes
+are not removed.

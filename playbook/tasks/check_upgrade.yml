@@ -7,19 +7,37 @@
   register: k3s_current_version
   changed_when: false
 
-- name: Parse current and target minor versions
+- name: Extract the installed K3s release
   ansible.builtin.set_fact:
-    k3s_current_major: "{{ k3s_current_version.stdout_lines[0] | regex_replace('^k3s version v([0-9]+)\\..*$', '\\1') }}"
-    k3s_current_minor: "{{ k3s_current_version.stdout_lines[0] | regex_replace('^k3s version v[0-9]+\\.([0-9]+)\\..*$', '\\1') }}"
+    k3s_current_release: >-
+      {{ k3s_current_version.stdout_lines[0] |
+         regex_search('v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+') | default('', true) }}
+
+- name: Parse current and target release components
+  ansible.builtin.set_fact:
+    k3s_current_major: "{{ k3s_current_release | regex_replace('^v([0-9]+)\\..*$', '\\1') }}"
+    k3s_current_minor: "{{ k3s_current_release | regex_replace('^v[0-9]+\\.([0-9]+)\\..*$', '\\1') }}"
+    k3s_current_patch: "{{ k3s_current_release | regex_replace('^v[0-9]+\\.[0-9]+\\.([0-9]+)\\+.*$', '\\1') }}"
+    k3s_current_build: "{{ k3s_current_release | regex_replace('^.*\\+k3s([0-9]+)$', '\\1') }}"
     k3s_target_major: "{{ k3s_version | regex_replace('^v([0-9]+)\\..*$', '\\1') }}"
     k3s_target_minor: "{{ k3s_version | regex_replace('^v[0-9]+\\.([0-9]+)\\..*$', '\\1') }}"
+    k3s_target_patch: "{{ k3s_version | regex_replace('^v[0-9]+\\.[0-9]+\\.([0-9]+)\\+.*$', '\\1') }}"
+    k3s_target_build: "{{ k3s_version | regex_replace('^.*\\+k3s([0-9]+)$', '\\1') }}"
 
 - name: Prevent downgrades and skipped minor releases
   ansible.builtin.assert:
     that:
+      - k3s_current_release | length > 0
+      - k3s_version is match('^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$')
       - k3s_target_major | int == k3s_current_major | int
       - k3s_target_minor | int >= k3s_current_minor | int
       - k3s_target_minor | int <= (k3s_current_minor | int) + 1
+      - >-
+        (k3s_target_minor | int > k3s_current_minor | int) or
+        (k3s_target_patch | int > k3s_current_patch | int) or
+        ((k3s_target_patch | int == k3s_current_patch | int) and
+         (k3s_target_build | int >= k3s_current_build | int))
     fail_msg: >-
-      Unsafe version change from {{ k3s_current_version.stdout }} to
-      {{ k3s_version }}. Upgrade one Kubernetes minor release at a time.
+      Unsafe version change from {{ k3s_current_release | default('unknown') }}
+      to {{ k3s_version }}. Upgrade one Kubernetes minor release at a time;
+      patch and K3s build downgrades are also rejected.

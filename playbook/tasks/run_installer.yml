@@ -5,5 +5,6 @@
     executable: /bin/bash
   environment:
     INSTALL_K3S_SKIP_DOWNLOAD: "true"
+    INSTALL_K3S_FORCE_RESTART: "true"
     INSTALL_K3S_EXEC: "{{ k3s_role }}"
   register: k3s_installer_result
