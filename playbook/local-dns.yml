@@ -1,0 +1,129 @@
+---
+- name: Validate local Pi-hole inputs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check the offline Pi-hole image archive
+      ansible.builtin.stat:
+        path: "{{ pihole_image_archive }}"
+        checksum_algorithm: sha256
+        follow: true
+      register: pihole_archive
+
+    - name: Validate the image archive and admin password
+      ansible.builtin.assert:
+        that:
+          - pihole_archive.stat.exists | default(false)
+          - pihole_archive.stat.isreg | default(false)
+          - pihole_archive.stat.checksum | default('') == pihole_image_archive_sha256
+          - pihole_web_password | length > 0
+        fail_msg: >-
+          Check PIHOLE_IMAGE_ARCHIVE and provide a non-empty
+          PIHOLE_WEB_PASSWORD. The image checksum must match the pinned release.
+
+- name: Start Pi-hole DNS and DHCP on center
+  hosts: k3s_server
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Enable Docker
+      ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Check Docker Compose
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - version
+      changed_when: false
+
+    - name: Create Pi-hole and resolved configuration directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ pihole_dir }}"
+        - "{{ pihole_dir }}/etc-pihole"
+        - /etc/systemd/resolved.conf.d
+
+    - name: Copy the offline Pi-hole image to center
+      ansible.builtin.copy:
+        src: "{{ pihole_image_archive }}"
+        dest: "{{ pihole_remote_image_archive }}"
+        mode: "0644"
+        follow: true
+
+    - name: Load the offline Pi-hole image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - load
+          - --input
+          - "{{ pihole_remote_image_archive }}"
+
+    - name: Configure Pi-hole Compose
+      ansible.builtin.template:
+        src: pihole.compose.yaml.j2
+        dest: "{{ pihole_dir }}/compose.yaml"
+        mode: "0600"
+        backup: true
+      no_log: true
+
+    - name: Validate Pi-hole Compose
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ pihole_project_name }}"
+          - --file
+          - "{{ pihole_dir }}/compose.yaml"
+          - config
+          - --quiet
+      changed_when: false
+      no_log: true
+
+    - name: Configure resolved to use Pi-hole
+      ansible.builtin.template:
+        src: lan-dns-resolve.conf.j2
+        dest: /etc/systemd/resolved.conf.d/lan-dns.conf
+        mode: "0644"
+        backup: true
+      register: pihole_resolved_config
+
+    - name: Apply the resolved configuration
+      ansible.builtin.systemd_service:
+        name: systemd-resolved
+        enabled: true
+        state: restarted
+      when: pihole_resolved_config.changed
+
+    - name: Start Pi-hole
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ pihole_project_name }}"
+          - --file
+          - "{{ pihole_dir }}/compose.yaml"
+          - up
+          - --detach
+      register: pihole_compose_up
+
+    - name: Wait for the Pi-hole admin interface
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ pihole_web_port }}"
+        timeout: 60
+
+    - name: Show the Pi-hole endpoint
+      ansible.builtin.debug:
+        msg: >-
+          Pi-hole is available at http://{{ node_ip }}:{{ pihole_web_port }}/admin/.
+          DNS and DHCP listen on {{ node_ip }}.

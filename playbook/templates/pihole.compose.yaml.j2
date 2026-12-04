@@ -1,0 +1,18 @@
+services:
+  pihole:
+    container_name: pihole
+    image: "{{ pihole_image_name }}"
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      - "67:67/udp"
+      - "{{ pihole_web_port }}:80/tcp"
+    environment:
+      TZ: {{ pihole_timezone | to_json }}
+      FTLCONF_webserver_api_password: {{ pihole_web_password | to_json }}
+      FTLCONF_dns_listeningMode: "ALL"
+    volumes:
+      - "./etc-pihole:/etc/pihole"
+    cap_add:
+      - NET_ADMIN
+    restart: unless-stopped

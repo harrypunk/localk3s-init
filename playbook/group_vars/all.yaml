@@ -17,3 +17,14 @@ k3s_server_url: "https://{{ hostvars[groups['k3s_server'][0]]['node_ip'] }}:6443
 registry_lan_hostname: "registry.lan"
 registry_lan: "{{ registry_lan_hostname }}:9002"
 registry_lan_scheme: "http"
+
+# Optional standalone Pi-hole on center.
+pihole_image_archive: "{{ lookup('ansible.builtin.env', 'PIHOLE_IMAGE_ARCHIVE') | default('/tmp/pihole2611.tar', true) }}"
+pihole_image_archive_sha256: "8c95f732ca7cb2f998e6ce61da1998718108ea83cfd91ae39babbec97591c829"
+pihole_remote_image_archive: "/tmp/pihole-image.tar"
+pihole_image_name: "pihole:2611"
+pihole_dir: "/home/op/pihole-compose"
+pihole_project_name: "pihole-lan"
+pihole_web_port: 7080
+pihole_timezone: "Asia/Shanghai"
+pihole_web_password: "{{ lookup('ansible.builtin.env', 'PIHOLE_WEB_PASSWORD') | default('', true) }}"

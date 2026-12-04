@@ -84,6 +84,28 @@ Core installation and upgrade do not require local DNS. Agents and the generated
 admin kubeconfig use the server inventory address `192.168.249.1`. The optional
 `k3s.lan` name and that address are included as TLS SANs.
 
+## Optional Pi-hole DNS and DHCP on center
+
+`playbook/local-dns.yml` manages the standalone Docker Pi-hole on `center`; it is
+not part of K3s installation or upgrade. It reuses the existing `pihole-lan`
+Compose project in `/home/op/pihole-compose` and preserves its `etc-pihole`
+volume. The previous Compose file is backed up before changes.
+
+Link the offline image to the default path, then provide an admin password:
+
+```sh
+ln -sfn "$HOME/Downloads/images/pihole2611.tar" /tmp/pihole2611.tar
+PIHOLE_WEB_PASSWORD='replace-me' make local-dns
+```
+
+Set `PIHOLE_IMAGE_ARCHIVE` to override the image path. The playbook verifies the
+pinned image checksum, loads `pihole:2611`, and exposes DNS on port 53 and DHCP
+on UDP port 67. The admin interface uses `pihole_web_port` (default `7080`), at
+`http://192.168.249.1:7080/admin/`.
+It also configures `systemd-resolved` on center to use Pi-hole and disables the
+local stub listener. Configure LAN clients or the router to use
+`192.168.249.1` for DNS/DHCP, and avoid running a second DHCP server on the LAN.
+
 ## Rebuild the cluster
 
 **Removal permanently deletes the old cluster, its local datastore, and

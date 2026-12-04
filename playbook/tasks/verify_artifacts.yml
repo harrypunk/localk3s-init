@@ -3,17 +3,20 @@
   ansible.builtin.stat:
     path: "{{ k3s_artifact_dir }}/k3s"
     checksum_algorithm: sha256
+    follow: true
   register: k3s_binary_artifact
 
 - name: Check local K3s install script
   ansible.builtin.stat:
     path: "{{ k3s_artifact_dir }}/k3s-install.sh"
+    follow: true
   register: k3s_install_script_artifact
 
 - name: Check local K3s air-gap image archive
   ansible.builtin.stat:
     path: "{{ k3s_artifact_dir }}/{{ k3s_airgap_images_name }}"
     checksum_algorithm: sha256
+    follow: true
   register: k3s_images_artifact
   when: verify_airgap_images | default(true) | bool
 

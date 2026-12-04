@@ -1,8 +1,8 @@
-.PHONY: ping syntax preflight install upgrade uninstall legacy-uninstall
+.PHONY: ping syntax preflight install upgrade uninstall legacy-uninstall local-dns
 
 ANSIBLE_OPTS ?= --ask-become-pass
 INVENTORY ?= inventory.yaml
-PLAYBOOKS := playbook/preflight.yml playbook/install.yml playbook/upgrade.yml playbook/remove.yml playbook/legacy-remove.yml
+PLAYBOOKS := playbook/preflight.yml playbook/install.yml playbook/upgrade.yml playbook/remove.yml playbook/legacy-remove.yml playbook/local-dns.yml
 CONFIRM_DESTROY ?=
 
 ping:
@@ -19,6 +19,9 @@ install:
 
 upgrade:
 	ansible-playbook $(ANSIBLE_OPTS) -i $(INVENTORY) playbook/upgrade.yml
+
+local-dns:
+	ansible-playbook $(ANSIBLE_OPTS) -i $(INVENTORY) playbook/local-dns.yml
 
 uninstall:
 	@if [ "$(CONFIRM_DESTROY)" != "destroy-k3s" ]; then \
