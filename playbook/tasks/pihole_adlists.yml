@@ -1,0 +1,85 @@
+---
+- name: Reconcile adlists through the Pi-hole API
+  no_log: true
+  block:
+    - name: Authenticate to the local Pi-hole API
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ pihole_web_port }}/api/auth"
+        method: POST
+        body_format: json
+        body:
+          password: "{{ pihole_web_password }}"
+        status_code: 200
+      register: pihole_auth
+
+    - name: Store the API session header
+      ansible.builtin.set_fact:
+        pihole_api_headers:
+          X-FTL-SID: "{{ pihole_auth.json.session.sid }}"
+
+    - name: Read currently configured adlists
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ pihole_web_port }}/api/lists?type=block"
+        method: GET
+        headers: "{{ pihole_api_headers }}"
+        status_code: 200
+      register: pihole_current_adlists
+
+    - name: Extract current adlist addresses
+      ansible.builtin.set_fact:
+        pihole_current_adlist_addresses: >-
+          {{ pihole_current_adlists.json.lists | default([]) |
+             map(attribute='address') | list }}
+
+    - name: Add missing adlists
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ pihole_web_port }}/api/lists?type=block"
+        method: POST
+        headers: "{{ pihole_api_headers }}"
+        body_format: json
+        body:
+          address: "{{ item }}"
+          comment: "Managed by Ansible"
+          enabled: true
+          groups:
+            - 0
+        status_code: 201
+      loop: "{{ pihole_adlists }}"
+      when: item not in pihole_current_adlist_addresses
+      register: pihole_added_adlists
+
+    - name: Remove blocklists absent from the Ansible configuration
+      ansible.builtin.uri:
+        url: >-
+          http://127.0.0.1:{{ pihole_web_port }}/api/lists/
+          {{ item.address | urlencode }}?type=block
+        method: DELETE
+        headers: "{{ pihole_api_headers }}"
+        status_code: 204
+      loop: "{{ pihole_current_adlists.json.lists | default([]) }}"
+      when: item.address not in pihole_adlists
+      register: pihole_removed_adlists
+
+    - name: Update gravity after changing adlists
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ pihole_web_port }}/api/action/gravity"
+        method: POST
+        headers: "{{ pihole_api_headers }}"
+        status_code: 200
+        timeout: 300
+      when: >-
+        (pihole_added_adlists.results | default([]) |
+         selectattr('changed', 'equalto', true) | list | length > 0) or
+        (pihole_removed_adlists.results | default([]) |
+         selectattr('changed', 'equalto', true) | list | length > 0)
+      register: pihole_gravity_update
+  always:
+    - name: End the local Pi-hole API session
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ pihole_web_port }}/api/auth"
+        method: DELETE
+        headers: "{{ pihole_api_headers | default({}) }}"
+        status_code: 204
+      when: pihole_auth.json.session.valid | default(false)
+      failed_when: false
+      changed_when: false

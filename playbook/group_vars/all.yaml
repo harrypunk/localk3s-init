@@ -27,4 +27,12 @@ pihole_dir: "/home/op/pihole-compose"
 pihole_project_name: "pihole-lan"
 pihole_web_port: 7080
 pihole_timezone: "Asia/Shanghai"
-pihole_web_password: "{{ lookup('ansible.builtin.env', 'PIHOLE_WEB_PASSWORD') | default('', true) }}"
+pihole_web_password: "{{ lookup('ansible.builtin.env', 'PIHOLE_WEB_PASSWORD') | default('password123', true) }}"
+pihole_dhcp_active: true
+pihole_dhcp_start: "192.168.249.100"
+pihole_dhcp_end: "192.168.249.120"
+pihole_dhcp_router: "192.168.249.1"
+pihole_adlists:
+  - "https://anti-ad.net/easylist.txt"
+pihole_dnsmasq_extra: |
+  address=/z.lan/192.168.249.1

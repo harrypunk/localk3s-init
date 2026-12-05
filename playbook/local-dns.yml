@@ -11,21 +11,23 @@
         follow: true
       register: pihole_archive
 
-    - name: Validate the image archive and admin password
+    - name: Validate the offline image archive
       ansible.builtin.assert:
         that:
           - pihole_archive.stat.exists | default(false)
           - pihole_archive.stat.isreg | default(false)
           - pihole_archive.stat.checksum | default('') == pihole_image_archive_sha256
-          - pihole_web_password | length > 0
         fail_msg: >-
-          Check PIHOLE_IMAGE_ARCHIVE and provide a non-empty
-          PIHOLE_WEB_PASSWORD. The image checksum must match the pinned release.
+          Check PIHOLE_IMAGE_ARCHIVE. The image checksum must match the pinned
+          release.
 
 - name: Start Pi-hole DNS and DHCP on center
   hosts: k3s_server
   become: true
   any_errors_fatal: true
+  module_defaults:
+    ansible.builtin.uri:
+      use_proxy: false
   tasks:
     - name: Enable Docker
       ansible.builtin.systemd_service:
@@ -49,6 +51,7 @@
       loop:
         - "{{ pihole_dir }}"
         - "{{ pihole_dir }}/etc-pihole"
+        - "{{ pihole_dir }}/etc-dnsmasq.d"
         - /etc/systemd/resolved.conf.d
 
     - name: Copy the offline Pi-hole image to center
@@ -57,14 +60,42 @@
         dest: "{{ pihole_remote_image_archive }}"
         mode: "0644"
         follow: true
+      register: pihole_image_copy
 
-    - name: Load the offline Pi-hole image
+    - name: Check whether the pinned Pi-hole image is already loaded
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - inspect
+          - "{{ pihole_image_name }}"
+      register: pihole_image_check
+      changed_when: false
+      failed_when: false
+
+    - name: Load the offline Pi-hole image when necessary
       ansible.builtin.command:
         argv:
           - docker
           - load
           - --input
           - "{{ pihole_remote_image_archive }}"
+      when: pihole_image_check.rc != 0 or pihole_image_copy.changed
+
+    - name: Seed adlists for a fresh Pi-hole volume
+      ansible.builtin.template:
+        src: pihole.adlists.list.j2
+        dest: "{{ pihole_dir }}/etc-pihole/adlists.list"
+        mode: "0644"
+        backup: true
+
+    - name: Configure additional dnsmasq records
+      ansible.builtin.template:
+        src: pihole.99-extra.conf.j2
+        dest: "{{ pihole_dir }}/etc-dnsmasq.d/99-extra.conf"
+        mode: "0644"
+        backup: true
+      register: pihole_dnsmasq_config
 
     - name: Configure Pi-hole Compose
       ansible.builtin.template:
@@ -115,12 +146,32 @@
           - up
           - --detach
       register: pihole_compose_up
+      changed_when: >-
+        (pihole_compose_up.stdout + pihole_compose_up.stderr) |
+        regex_search('(?i)(created|recreated|started|restarted|removed)') is not none
+
+    # The bind mount updates content, but does not make FTL reread the file.
+    - name: Restart Pi-hole after dnsmasq-only changes
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ pihole_project_name }}"
+          - --file
+          - "{{ pihole_dir }}/compose.yaml"
+          - restart
+          - pihole
+      when: pihole_dnsmasq_config.changed and not pihole_compose_up.changed
 
     - name: Wait for the Pi-hole admin interface
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: "{{ pihole_web_port }}"
         timeout: 60
+
+    - name: Reconcile configured adlists
+      ansible.builtin.include_tasks: tasks/pihole_adlists.yml
 
     - name: Show the Pi-hole endpoint
       ansible.builtin.debug:

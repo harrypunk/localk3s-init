@@ -2,17 +2,22 @@ services:
   pihole:
     container_name: pihole
     image: "{{ pihole_image_name }}"
-    ports:
-      - "53:53/tcp"
-      - "53:53/udp"
-      - "67:67/udp"
-      - "{{ pihole_web_port }}:80/tcp"
+    network_mode: host
     environment:
       TZ: {{ pihole_timezone | to_json }}
+      FTLCONF_webserver_port: "{{ pihole_web_port }}"
       FTLCONF_webserver_api_password: {{ pihole_web_password | to_json }}
       FTLCONF_dns_listeningMode: "ALL"
+{% if pihole_dhcp_active %}
+      FTLCONF_dhcp_active: "true"
+      FTLCONF_dhcp_start: "{{ pihole_dhcp_start }}"
+      FTLCONF_dhcp_end: "{{ pihole_dhcp_end }}"
+      FTLCONF_dhcp_router: "{{ pihole_dhcp_router }}"
+{% endif %}
+      FTLCONF_misc_etc_dnsmasq_d: "true"
     volumes:
       - "./etc-pihole:/etc/pihole"
+      - "./etc-dnsmasq.d:/etc/dnsmasq.d:ro"
     cap_add:
       - NET_ADMIN
     restart: unless-stopped

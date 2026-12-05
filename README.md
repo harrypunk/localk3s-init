@@ -87,24 +87,45 @@ admin kubeconfig use the server inventory address `192.168.249.1`. The optional
 ## Optional Pi-hole DNS and DHCP on center
 
 `playbook/local-dns.yml` manages the standalone Docker Pi-hole on `center`; it is
-not part of K3s installation or upgrade. It reuses the existing `pihole-lan`
-Compose project in `/home/op/pihole-compose` and preserves its `etc-pihole`
-volume. The previous Compose file is backed up before changes.
+not part of K3s installation or upgrade. It uses the `pihole-lan` Compose project
+in `/home/op/pihole-compose`, with persistent data in `etc-pihole`. The previous
+Compose file is backed up before changes.
 
-Link the offline image to the default path, then provide an admin password:
+Link the offline image to the default path, then start the service:
 
 ```sh
 ln -sfn "$HOME/Downloads/images/pihole2611.tar" /tmp/pihole2611.tar
-PIHOLE_WEB_PASSWORD='replace-me' make local-dns
+make local-dns
 ```
 
+The home-LAN web password defaults to `password123`. Set `PIHOLE_WEB_PASSWORD`
+only if you want to override it.
+
 Set `PIHOLE_IMAGE_ARCHIVE` to override the image path. The playbook verifies the
-pinned image checksum, loads `pihole:2611`, and exposes DNS on port 53 and DHCP
-on UDP port 67. The admin interface uses `pihole_web_port` (default `7080`), at
+pinned image checksum and loads `pihole:2611` only when necessary. Host networking
+allows DHCP broadcasts to work without a relay. DNS listens on port 53, DHCP on
+UDP port 67, and the admin interface uses `pihole_web_port` (default `7080`), at
 `http://192.168.249.1:7080/admin/`.
 It also configures `systemd-resolved` on center to use Pi-hole and disables the
 local stub listener. Configure LAN clients or the router to use
 `192.168.249.1` for DNS/DHCP, and avoid running a second DHCP server on the LAN.
+
+Ansible is the source of truth for Pi-hole. Configuration lives in
+`playbook/group_vars/all.yaml` and the local templates:
+
+- DHCP range `192.168.249.100-120`, with router `192.168.249.1`. Verify that
+  center is the intended LAN gateway before enabling another DHCP server.
+- Blocklist subscriptions in `pihole_adlists`.
+- Wildcard and other custom records through `pihole_dnsmasq_extra`, written as
+  `99-extra.conf`.
+
+Fresh data volumes are seeded through `adlists.list`. On every run, Pi-hole's
+authenticated API reconciles blocklist subscriptions to exactly the addresses in
+`pihole_adlists`, adding missing entries and removing unmanaged entries. Gravity
+is updated only when subscriptions change. Updating gravity requires access to
+the configured adlist URLs. Dnsmasq-only changes trigger a container restart;
+repeated runs do not restart containers or resolved when configuration is
+unchanged.
 
 ## Rebuild the cluster
 
