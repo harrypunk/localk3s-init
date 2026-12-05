@@ -64,21 +64,29 @@ needed. The current Fedora hosts have SELinux disabled. If SELinux is enabled
 later, stage and install the appropriate K3s SELinux package before running the
 installer in an air-gapped environment.
 
-## Local container registry
+## Local container registries
 
-Every node receives `/etc/rancher/k3s/registries.yaml` with this HTTP endpoint:
+Every node receives `/etc/rancher/k3s/registries.yaml` with these HTTP endpoints:
 
 ```yaml
 mirrors:
   "registry.lan:9002":
     endpoint:
       - "http://registry.lan:9002"
+  "git.z.lan:80":
+    endpoint:
+      - "http://git.z.lan:80"
 ```
 
+Edit `containerd_http_registries` to change the exact host-and-port list.
+Containerd supports `"*"` as a default for all registries, but not partial
+hostname patterns such as `*.z.lan`; list each registry explicitly instead of
+broadening HTTP access to every registry.
+
 The K3s archive contains K3s system images only. Application and Envoy images
-can be published to this temporary local registry or imported separately.
-`registry.lan` needs to resolve only when pulling images from that registry;
-it is not an installation or upgrade dependency.
+can be published to these local registries or imported separately. Registry DNS
+is needed only when pulling images and is not an installation or upgrade
+dependency.
 
 Core installation and upgrade do not require local DNS. Agents and the generated
 admin kubeconfig use the server inventory address `192.168.249.1`. The optional

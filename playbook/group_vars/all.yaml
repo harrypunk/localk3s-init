@@ -14,9 +14,9 @@ k3s_kubeconfig_local: "{{ lookup('ansible.builtin.env', 'K3S_KUBECONFIG') | defa
 k3s_api_hostname: "k3s.lan"
 k3s_server_url: "https://{{ hostvars[groups['k3s_server'][0]]['node_ip'] }}:6443"
 
-registry_lan_hostname: "registry.lan"
-registry_lan: "{{ registry_lan_hostname }}:9002"
-registry_lan_scheme: "http"
+containerd_http_registries:
+  - "registry.lan:9002"
+  - "git.z.lan:80"
 
 # Optional standalone Pi-hole on center.
 pihole_image_archive: "{{ lookup('ansible.builtin.env', 'PIHOLE_IMAGE_ARCHIVE') | default('/tmp/pihole2611.tar', true) }}"

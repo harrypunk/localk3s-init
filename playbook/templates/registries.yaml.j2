@@ -1,4 +1,6 @@
 mirrors:
-  "{{ registry_lan }}":
+{% for registry in containerd_http_registries %}
+  "{{ registry }}":
     endpoint:
-      - "{{ registry_lan_scheme }}://{{ registry_lan }}"
+      - "http://{{ registry }}"
+{% endfor %}
