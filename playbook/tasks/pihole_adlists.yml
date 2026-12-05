@@ -50,9 +50,7 @@
 
     - name: Remove blocklists absent from the Ansible configuration
       ansible.builtin.uri:
-        url: >-
-          http://127.0.0.1:{{ pihole_web_port }}/api/lists/
-          {{ item.address | urlencode }}?type=block
+        url: "http://127.0.0.1:{{ pihole_web_port }}/api/lists/{{ item.address | urlencode }}?type=block"
         method: DELETE
         headers: "{{ pihole_api_headers }}"
         status_code: 204
